@@ -1,0 +1,30 @@
+# ===== ไฟล์ที่ห้ามขึ้น GitHub =====
+
+# ไฟล์เสียง / วิดีโอ (อาจเป็นประชุมจริง)
+*.mp3
+*.m4a
+*.wav
+*.mp4
+*.aac
+*.ogg
+*.flac
+*.webm
+
+# ไฟล์ที่แอปส่งออก (มีเนื้อหาประชุม)
+*.docx
+*.srt
+meeting.txt
+
+# ของลับ (token, รหัสผ่าน)
+.env
+*token*
+*secret*
+
+# แอป Python รุ่นเก่า (ไม่ได้ใช้แล้ว)
+meeting_app.py
+
+# ไฟล์ขยะของ Windows / VS Code
+Thumbs.db
+desktop.ini
+.vscode/
+*.part

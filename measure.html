@@ -1,0 +1,170 @@
+<!doctype html>
+<!--
+  เครื่องมือวัดความแม่นยำการถอดเสียง
+  วิธีคิด: นับตัวอักษรที่ผิด (Character Error Rate: CER) แบบเดียวกับ Thai ASR Leaderboard
+    ความผิดพลาด = (แทนที่ผิด + ตกหล่น + เกินมา) ÷ จำนวนตัวอักษรของข้อความที่ถูกต้อง
+    ความแม่นยำ  = 100% − ความผิดพลาด
+  ไม่ต้องใช้อินเทอร์เน็ต ข้อความไม่ถูกส่งไปไหน
+-->
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>วัดความแม่นยำการถอดเสียง</title>
+<style>
+body{margin:0;font-family:Tahoma,sans-serif;background:#F4F6F8;color:#1F2933}
+main{max-width:1200px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+.card{background:#fff;border:1px solid #E3E7EB;border-radius:12px;padding:16px}
+.cols{display:flex;flex-wrap:wrap;gap:14px}
+.cols>.card{flex:1 1 400px;min-width:0}
+textarea{width:100%;height:220px;box-sizing:border-box;border:1px solid #CBD2D9;border-radius:8px;padding:10px;font-family:inherit;font-size:15px;line-height:1.6}
+.btn{height:44px;padding:0 20px;border:none;border-radius:10px;background:#0F766E;color:#fff;font-size:15px;cursor:pointer}
+.small{font-size:13px;color:#5B6670;line-height:1.6}
+.score{display:flex;flex-wrap:wrap;gap:12px}
+.box{flex:1 1 150px;background:#F4F6F8;border-radius:10px;padding:12px}
+.box b{display:block;font-size:26px;margin-top:4px}
+#diff{line-height:2;font-size:16px;word-break:break-all}
+.ok{color:#1F2933}
+.sub{background:#FDE68A;color:#78350F}            /* ถอดผิดเป็นตัวอื่น */
+.del{background:#FECACA;color:#7F1D1D;text-decoration:line-through} /* ตกหล่น */
+.ins{background:#BFDBFE;color:#1E3A8A}            /* เกินมา */
+.legend span{padding:2px 8px;border-radius:4px;margin-right:6px}
+</style>
+</head>
+<body>
+<main>
+  <h2 style="margin:0;color:#0F766E">วัดความแม่นยำการถอดเสียง</h2>
+  <div class="card small">
+    <b>วิธีใช้:</b> 1) ตัดคลิปสั้น 3–5 นาที แล้วฟังพิมพ์ข้อความที่ถูกต้องลงช่องซ้าย
+    2) ถอดคลิปเดียวกันด้วยแอป แล้ววางผลลงช่องขวา 3) กด "วัดผล"<br>
+    <b>เคล็ดลับ:</b> โมเดลเขียนตัวเลขเป็นคำ ช่องซ้ายจึงควรพิมพ์ตัวเลขเป็นคำด้วย (เช่น "สิบสี่" ไม่ใช่ "14")
+    ไม่อย่างนั้นจะนับเป็นผิดทั้งที่ถอดถูก · ช่องว่างและเครื่องหมายวรรคตอนไม่นับ
+  </div>
+
+  <div class="cols">
+    <div class="card">
+      <b>1. ข้อความที่ถูกต้อง (พิมพ์เองจากการฟัง)</b>
+      <textarea id="ref" placeholder="วางหรือพิมพ์ข้อความที่ถูกต้อง..."></textarea>
+    </div>
+    <div class="card">
+      <b>2. ข้อความที่แอปถอดได้</b>
+      <textarea id="hyp" placeholder="วางผลจากแอป (จากไฟล์ .txt ก็ได้ เวลา [0:12] จะถูกตัดทิ้งให้เอง)..."></textarea>
+    </div>
+  </div>
+
+  <div><button class="btn" id="go">วัดผล</button></div>
+
+  <div class="card" id="result" style="display:none">
+    <div class="score">
+      <div class="box">ความแม่นยำ<b id="acc">-</b><span id="verdict"></span></div>
+      <div class="box">ความผิดพลาด (CER)<b id="cer">-</b></div>
+      <div class="box">ถอดผิดเป็นตัวอื่น<b id="nSub">-</b></div>
+      <div class="box">ตกหล่น<b id="nDel">-</b></div>
+      <div class="box">เกินมา<b id="nIns">-</b></div>
+    </div>
+    <p class="small" id="detail"></p>
+    <div class="legend small" style="margin:10px 0">
+      <span class="sub">ถอดผิด</span><span class="del">ตกหล่น</span><span class="ins">เกินมา</span>
+      · วางเมาส์บนตัวที่ผิดเพื่อดูว่าควรเป็นอะไร
+    </div>
+    <div id="diff"></div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// ---------- ขั้นที่ 1: ทำความสะอาดข้อความก่อนเทียบ ----------
+// ตัดเวลา [0:12], ช่องว่าง, วรรคตอน และทำตัวอังกฤษเป็นตัวเล็ก
+function clean(text) {
+  return text
+    .replace(/\[\d+(:\d+)+\]/g, "")             // ตัดเวลาแบบ [1:23] หรือ [1:02:03]
+    .toLowerCase()
+    .replace(/[\s.,!?;:"'“”‘’()\[\]{}\-–—…\/\\|_*#]/g, "");
+}
+
+// ---------- ขั้นที่ 2: เทียบทีละตัวอักษร (Levenshtein) ----------
+// หาวิธีแก้ที่น้อยที่สุดเพื่อเปลี่ยนข้อความแอปให้เป็นข้อความที่ถูก
+// แล้วย้อนรอยว่าแต่ละตัว ถูก / ผิด / ตกหล่น / เกิน
+function compare(ref, hyp) {
+  const R = Array.from(ref), H = Array.from(hyp);  // Array.from แยกตัวอักษรไทยได้ถูก
+  const n = R.length, m = H.length, W = m + 1;
+  const back = new Uint8Array((n + 1) * W);       // 0=ถูก 1=ผิด 2=ตกหล่น 3=เกิน
+  let prev = new Uint32Array(W), cur = new Uint32Array(W);
+  for (let j = 0; j <= m; j++) { prev[j] = j; back[j] = 3; }
+  for (let i = 1; i <= n; i++) {
+    cur[0] = i; back[i * W] = 2;
+    for (let j = 1; j <= m; j++) {
+      const same = R[i - 1] === H[j - 1];
+      let best = prev[j - 1] + (same ? 0 : 1), op = same ? 0 : 1;
+      if (prev[j] + 1 < best) { best = prev[j] + 1; op = 2; }
+      if (cur[j - 1] + 1 < best) { best = cur[j - 1] + 1; op = 3; }
+      cur[j] = best; back[i * W + j] = op;
+    }
+    [prev, cur] = [cur, prev];
+  }
+  // ย้อนรอยจากท้ายไปหน้า
+  const steps = [];
+  let i = n, j = m, nSub = 0, nDel = 0, nIns = 0;
+  while (i > 0 || j > 0) {
+    const op = (i === 0) ? 3 : (j === 0) ? 2 : back[i * W + j];
+    if (op === 0) { steps.push({ t: "ok", c: H[j - 1] }); i--; j--; }
+    else if (op === 1) { steps.push({ t: "sub", c: H[j - 1], want: R[i - 1] }); nSub++; i--; j--; }
+    else if (op === 2) { steps.push({ t: "del", c: R[i - 1] }); nDel++; i--; }
+    else { steps.push({ t: "ins", c: H[j - 1] }); nIns++; j--; }
+  }
+  steps.reverse();
+  return { steps, n, nSub, nDel, nIns, errors: nSub + nDel + nIns };
+}
+
+// ---------- ขั้นที่ 3: แสดงผล ----------
+function show(r) {
+  const cer = r.n ? r.errors / r.n * 100 : 0;
+  const acc = Math.max(0, 100 - cer);
+  $("acc").textContent = acc.toFixed(1) + "%";
+  $("acc").style.color = acc >= 80 ? "#0F766E" : "#B91C1C";
+  $("verdict").textContent = acc >= 80 ? "✅ ผ่านเป้า 80%" : "❌ ยังไม่ถึง 80%";
+  $("cer").textContent = cer.toFixed(1) + "%";
+  $("nSub").textContent = r.nSub;
+  $("nDel").textContent = r.nDel;
+  $("nIns").textContent = r.nIns;
+  $("detail").textContent = "ข้อความที่ถูกต้องมี " + r.n + " ตัวอักษร · ผิดรวม " + r.errors + " ตัว";
+
+  // รวมตัวอักษรประเภทเดียวกันที่อยู่ติดกันเป็นก้อนเดียว จะได้อ่านง่าย
+  const diff = $("diff");
+  diff.innerHTML = "";
+  let k = 0;
+  while (k < r.steps.length) {
+    const t = r.steps[k].t;
+    let text = "", want = "";
+    while (k < r.steps.length && r.steps[k].t === t) {
+      text += r.steps[k].c;
+      if (t === "sub") want += r.steps[k].want;
+      k++;
+    }
+    const span = document.createElement("span");
+    span.className = t;
+    span.textContent = text;
+    if (t === "sub") span.title = "ควรเป็น: " + want;
+    if (t === "del") span.title = "แอปถอดตกหล่นตรงนี้";
+    if (t === "ins") span.title = "แอปถอดเกินมา";
+    diff.appendChild(span);
+  }
+  $("result").style.display = "";
+}
+
+$("go").onclick = () => {
+  const ref = clean($("ref").value), hyp = clean($("hyp").value);
+  if (!ref) { alert("ใส่ข้อความที่ถูกต้องในช่องซ้ายก่อนครับ"); return; }
+  if (ref.length > 20000 || hyp.length > 20000) {
+    alert("ข้อความยาวเกินไป (เกิน 20,000 ตัวอักษร) ลองใช้คลิปสั้นลงครับ"); return;
+  }
+  $("go").textContent = "กำลังคำนวณ...";
+  setTimeout(() => {            // หน่วงนิดหน่อยให้ปุ่มเปลี่ยนข้อความก่อนคำนวณ
+    show(compare(ref, hyp));
+    $("go").textContent = "วัดผล";
+  }, 30);
+};
+</script>
+</body>
+</html>

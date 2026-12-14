@@ -1,0 +1,716 @@
+<!doctype html>
+<!--
+  แอปถอดเสียงประชุม (เวอร์ชันเว็บ) — รันในเบราว์เซอร์ 100% เสียงไม่ออกนอกเครื่อง
+  ใช้โมเดล Paxa PoopeyASR by Paxa Labs
+  https://huggingface.co/paxalabs/paxa-poopeyasr-50m (CC BY-SA 4.0)
+
+  ไฟล์นี้มี 3 ส่วน:
+    1) <style>  = หน้าตา (สี ขนาด ระยะห่าง)
+    2) <body>   = โครงหน้าเว็บ (กล่อง ปุ่ม ช่องกรอก)
+    3) <script> = การทำงาน (โหลดโมเดล ถอดเสียง ไฮไลต์ตามเสียง)
+-->
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ถอดเสียงประชุม</title>
+
+<!-- ===================== ส่วนที่ 1: หน้าตา ===================== -->
+<style>
+/* ===== ชุดสี: แก้ตรงนี้ที่เดียว สีทั้งแอปเปลี่ยนตาม ===== */
+:root{
+  --primary:#C2185B;       /* สีหลัก: ปุ่ม โลโก้ คลื่นเสียงที่เล่นแล้ว */
+  --primary-dark:#831843;  /* ตัวหนังสือบนพื้นสีอ่อน */
+  --primary-soft:#FCE7F3;  /* พื้นสีอ่อน: ป้ายกำลังพูดถึง ไอคอน i */
+  --hl-bg:#FFF1F2;         /* พื้นบรรทัดที่กำลังเล่น */
+  --hl-border:#FB7185;     /* กรอบบรรทัดที่กำลังเล่น */
+  --bg:#FFF7FA;            /* พื้นหลังหน้าเว็บ */
+  --text:#3B1F2B;          /* ตัวหนังสือหลัก */
+  --muted:#7A5566;         /* ตัวหนังสือรอง */
+  --line:#F9DCE8;          /* เส้นขอบกล่อง */
+  --input:#F0B9CF;         /* ขอบช่องกรอก ปุ่มสีขาว */
+  --wave:#F5C6D8;          /* คลื่นเสียงที่ยังไม่เล่น */
+}
+body{margin:0;font-family:Tahoma,sans-serif;background:var(--bg);color:var(--text)}
+.wrap{display:flex;min-height:100vh}
+nav{flex:none;width:250px;background:#fff;border-right:1px solid var(--line);padding:20px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px}
+main{flex:1;min-width:0;padding:20px;display:flex;flex-direction:column;gap:14px;box-sizing:border-box}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;box-sizing:border-box}
+.btn{height:40px;padding:0 16px;border:none;border-radius:10px;background:var(--primary);color:#fff;font-size:14px;cursor:pointer;font-family:inherit}
+.btn.light{background:#fff;color:var(--text);border:1px solid var(--input)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn-icon{display:inline-flex;align-items:center;justify-content:center;gap:8px}   /* ปุ่มที่มีไอคอน */
+.btn-icon[hidden]{display:none}   /* ให้คำสั่งซ่อนปุ่มยังใช้ได้ */
+/* ลากไฟล์มาวาง: กล่องเลือกไฟล์มีกรอบประ + พื้นชมพูอ่อน */
+body.dragging #uploadCard{outline:2px dashed var(--primary);outline-offset:-2px;background:var(--primary-soft)}
+input[type=text]{height:36px;border:1px solid var(--input);border-radius:8px;padding:0 10px;box-sizing:border-box;font-family:inherit}
+.bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
+.bar div{height:100%;width:0;background:var(--primary);transition:width .3s}
+.model{display:flex;flex-direction:column;gap:12px;transition:opacity .6s}
+.model.fade{opacity:0}
+.model[hidden]{display:none}
+.inrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.exp-btns{display:flex;flex-wrap:wrap;gap:8px}
+.exp-toggle{display:none}
+#box{height:60vh;min-height:360px;overflow-y:auto;margin-top:10px;position:relative}
+.line{display:flex;gap:12px;padding:8px 10px;border-radius:8px;cursor:pointer;border:2px solid transparent;line-height:1.7}
+.line:hover{background:var(--bg)}
+.line.active{background:var(--hl-bg);border-color:var(--hl-border)}
+.t{width:54px;flex:none;color:var(--muted);font-size:13px;padding-top:3px}
+#now{background:var(--primary-soft);border-radius:10px;padding:10px 14px;color:var(--primary-dark);margin-top:10px}
+.info{font-size:12px;color:var(--muted);background:var(--bg);border-radius:10px;padding:12px;margin-top:auto;line-height:1.6}
+.nowrap{white-space:nowrap}   /* ข้อความนี้ห้ามตัดกลางคำ ถ้าไม่พอให้ขึ้นบรรทัดใหม่ทั้งก้อน */
+a{color:var(--primary)}
+/* หัวโลโก้ + ตัวเล่นเสียง */
+.logo{display:flex;align-items:center;gap:10px}
+.logo-icon{width:40px;height:40px;border-radius:11px;background:var(--primary);display:flex;align-items:center;justify-content:center;flex:none}
+.player{display:flex;align-items:center;gap:14px}
+.play{width:48px;height:48px;border-radius:50%;border:none;background:var(--primary);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+.play:disabled{opacity:.4;cursor:default}
+.ptime{font-size:14px;color:var(--muted);flex:none;min-width:52px}
+#wave{flex:1;height:40px;display:flex;align-items:center;justify-content:space-between;gap:3px;cursor:pointer;min-width:0}
+#wave div{flex:none;width:2px;border-radius:1px;background:var(--wave)}
+#wave div.past{background:var(--primary)}
+/* ปุ่มวิธีใช้ + หน้าต่างวิธีใช้ + ไอคอน ⓘ */
+.help-btn{display:flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box;height:40px;padding:0 14px;border:1px solid var(--input);border-radius:10px;background:#fff;color:var(--primary);font-size:14px;cursor:pointer;font-family:inherit}
+dialog{border:none;border-radius:14px;padding:0;max-width:560px;width:92vw;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+.dlg{padding:22px 24px;line-height:1.7;font-family:Tahoma,sans-serif;color:var(--text)}
+.dlg h3{margin:0 0 8px;color:var(--primary)}
+.dlg h4{margin:16px 0 4px}
+.dlg ol,.dlg ul{margin:0;padding-left:22px}
+.tip{position:relative;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:var(--primary-soft);color:var(--primary);font-size:13px;font-weight:bold;cursor:help;flex:none}
+.tip .tiptext{display:none;position:absolute;top:28px;left:50%;transform:translateX(-50%);width:260px;background:var(--text);color:#fff;font-weight:normal;font-size:13px;line-height:1.6;padding:10px 12px;border-radius:8px;z-index:10}
+.tip:hover .tiptext,.tip:focus .tiptext{display:block}
+
+/* หน้าต่างวิธีใช้: ขั้นตอน + กล่องหลังถอดเสร็จ + เครดิต */
+.dlg .steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px}
+.dlg .steps li{display:flex;gap:14px;align-items:flex-start}
+.num{width:30px;height:30px;border-radius:50%;background:var(--primary);color:#fff;font-weight:bold;font-size:15px;display:flex;align-items:center;justify-content:center;flex:none}
+.step-t{font-weight:bold;font-size:16px}
+.step-d{font-size:14px;color:var(--muted);line-height:1.5}
+.after{background:var(--primary-soft);border-radius:12px;padding:14px 16px;margin-top:18px}
+.dlg .after h4{margin:0 0 10px;color:var(--primary-dark);display:flex;align-items:center;gap:6px}
+.dlg .after ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.after li{display:flex;gap:10px;line-height:1.5}
+.after li b{color:var(--primary-dark);flex:none;width:140px;display:flex;align-items:center;gap:6px}
+.after svg{flex:none}
+.credit{border-top:1px solid var(--line);padding-top:12px;margin-top:18px;font-size:12px;color:var(--muted);line-height:1.7}
+
+/* ===== แท็บเล็ต / จอเล็ก (กว้างไม่เกิน 1024 px): sidebar กลายเป็นแถบบน ===== */
+@media (max-width:1024px){
+  .wrap{flex-direction:column}
+  nav{width:100%;flex-direction:row;align-items:center;border-right:none;border-bottom:1px solid var(--line);padding:12px 20px;gap:16px}
+  .status-label,.info{display:none}
+  .model{flex:1;flex-direction:row;align-items:center;gap:10px;min-width:0}
+  .model .bar{flex:1;height:6px}
+  .help-btn{flex:none}
+}
+
+/* ===== มือถือ (กว้างไม่เกิน 600 px) ===== */
+@media (max-width:600px){
+  nav{flex-wrap:wrap;padding:14px 16px;gap:10px}
+  .logo{flex:1}
+  #feedbackLink{display:none}   /* มือถือ: แถบบนไม่พอ ลิงก์นี้ยังอยู่ในหน้าต่างวิธีใช้ */
+  .model{order:3;flex:1 1 100%;flex-direction:column;align-items:stretch;gap:6px}   /* มือถือ: แถบอยู่บน ข้อความอยู่ล่าง */
+  .model .bar{flex:none}   /* ไม่ให้แถบยุบเหลือ 0 ตอนเรียงแนวตั้ง */
+  main{padding:14px;gap:12px}
+  .inrow input[type=file]{width:100%}
+  .inrow #boost{min-width:0!important}
+  #goBtn,#cancelBtn{width:100%;height:44px;font-size:15px}
+  .player-card{position:sticky;top:0;z-index:5;box-shadow:0 4px 14px rgba(15,23,42,.10)}  /* ตัวเล่นติดด้านบน */
+  .play{width:42px;height:42px}
+  .player{gap:10px}
+  .ptime{font-size:12px;min-width:0}
+  #wave{overflow:hidden}
+  #wave div{min-width:0}
+  .toolbar b{flex:1 1 100%}
+  #q{flex:1;min-width:0;height:40px}
+  .exp-wrap{position:relative}
+  .exp-toggle{display:block}
+  .exp-btns{display:none;position:absolute;right:0;top:46px;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px;box-shadow:0 8px 24px rgba(0,0,0,.15);z-index:6;width:230px}
+  .exp-wrap.open .exp-btns{display:flex}
+  .exp-btns .btn{width:100%;text-align:left}
+  #box{height:auto;min-height:0;overflow:visible}   /* มือถือ: เลื่อนไปพร้อมทั้งหน้า */
+  .tip .tiptext{left:auto;right:0;transform:none}
+}
+</style>
+</head>
+
+<!-- ===================== ส่วนที่ 2: โครงหน้าเว็บ ===================== -->
+<body>
+<div class="wrap">
+  <nav>
+    <div class="logo">
+      <div class="logo-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+      </div>
+      <h2 style="margin:0;font-size:19px;white-space:nowrap">ถอดเสียงประชุม</h2>
+    </div>
+    <div class="model">
+      <div class="small status-label">สถานะโมเดล</div>
+      <div class="bar"><div id="modelBar"></div></div>
+      <div class="small" id="modelStatus">กำลังเริ่มต้น...</div>
+    </div>
+    <button class="help-btn" id="helpBtn">ⓘ วิธีใช้</button>
+    <a class="help-btn" id="feedbackLink" href="https://forms.gle/saYktU8uGsMduXnaA" target="_blank" rel="noopener">แจ้งปัญหา / ติชม</a>
+    <div class="info">
+      <b>โมเดล: PoopeyASR</b><br>
+      ทำงานในเบราว์เซอร์ 100%<br>
+      เสียงไม่ถูกส่งออกนอกเครื่อง<br><br>
+        <a style="display:block;white-space:nowrap" href="https://huggingface.co/paxalabs/paxa-poopeyasr-50m" target="_blank">Paxa PoopeyASR by Paxa Labs</a>
+      <span style="display:block">(CC BY-SA 4.0)</span>
+    </div>
+  </nav>
+
+  <main>
+    <!-- กล่องเลือกไฟล์ + แถบ % -->
+    <div class="card" id="uploadCard" style="display:flex;flex-direction:column;gap:10px">
+      <div class="inrow">
+        <input type="file" id="file" accept="audio/*,video/*">
+        <input type="text" id="boost" style="flex:1;min-width:220px" placeholder="คำเฉพาะ คั่นด้วย , เช่น ชื่อคน, ชื่อหน่วยงาน, ตัวย่อ" aria-label="คำเฉพาะ">
+        <span class="tip" tabindex="0" aria-label="คำอธิบายช่องคำเฉพาะ">i
+          <span class="tiptext">ใส่คำที่จะมีในประชุม เพื่อให้ AI ถอดคำนั้นได้แม่นขึ้น<br>
+          เช่น ชื่อคน ตัวย่อ ชื่อหน่วยงาน<br>
+          ใส่หลายคำได้ คั่นด้วย , (จุลภาค)<br>
+          ตัวอย่าง: <b>อทบ., ธนารักษ์, เก็งกำไร</b><br>
+          ไม่ใส่ก็ได้</span></span>
+        <button class="btn btn-icon" id="goBtn" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"></path><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"></path></svg>
+          เริ่มถอดเสียง
+        </button>
+        <button class="btn light" id="cancelBtn" hidden>ยกเลิก</button>
+      </div>
+      <div class="bar"><div id="barFill"></div></div>
+      <div class="small" id="status">กำลังโหลดโมเดล...</div>
+    </div>
+
+    <!-- ตัวเล่นเสียง + ป้าย "กำลังพูดถึง" -->
+    <div class="card player-card">
+      <audio id="player"></audio>  <!-- ตัวเล่นจริง ซ่อนไว้ ใช้ปุ่มของเราควบคุมแทน -->
+      <div class="player">
+        <button class="play" id="playBtn" aria-label="เล่น" disabled>
+          <svg id="playIcon" width="20" height="20" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 4l13 8-13 8z"></path></svg>
+        </button>
+        <div class="ptime" id="curTime">0:00</div>
+        <div id="wave" aria-label="คลื่นเสียง คลิกเพื่อเลื่อนไปตำแหน่งนั้น"></div>
+        <div class="ptime" id="durTime" style="text-align:right">0:00</div>
+      </div>
+      <div id="now">กำลังพูดถึง: —</div>
+    </div>
+
+    <div class="cols">
+      <!-- กล่องข้อความถอดเสียง -->
+      <div class="card" style="flex:3 1 420px;min-width:0">
+        <div class="toolbar">
+          <b>ข้อความถอดเสียง</b>
+          <input type="text" id="q" placeholder="ค้นหา..." aria-label="ค้นหา">
+          <div class="exp-wrap" id="expWrap">
+          <button class="btn exp-toggle" id="expToggle" aria-expanded="false">ส่งออก ▾</button>
+          <div class="exp-btns">
+            <button class="btn" id="docBtn">ส่งออก Word (.docx)</button>
+            <button class="btn light" id="txtBtn">ส่งออกข้อความ (.txt)</button>
+            <button class="btn light" id="srtBtn">ส่งออกซับไตเติล (.srt)</button>
+          </div>
+          </div>
+        </div>
+        <div id="box"><div class="small" style="padding:10px">ยังไม่มีข้อความ</div></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ===================== หน้าต่างวิธีใช้ ===================== -->
+<dialog id="help">
+  <div class="dlg">
+    <h3>วิธีใช้งาน</h3>
+    <ol class="steps">
+      <li><span class="num">1</span>
+        <div><div class="step-t">รอโมเดลโหลดเสร็จ</div>
+        <div class="step-d">รอจนขึ้นว่า "โหลดโมเดลสำเร็จ ✓"<br>ครั้งแรกต้องต่ออินเทอร์เน็ต</div></div></li>
+      <li><span class="num">2</span>
+        <div><div class="step-t">เลือกไฟล์เสียง</div>
+        <div class="step-d">กด "Choose File" · ไฟล์ mp3 ดีที่สุด</div></div></li>
+      <li><span class="num">3</span>
+        <div><div class="step-t">ใส่คำเฉพาะ (ไม่ใส่ก็ได้)</div>
+        <div class="step-d">ชื่อคน ตัวย่อ ชื่อหน่วยงาน<br>คั่นแต่ละคำด้วย ,</div></div></li>
+      <li><span class="num">4</span>
+        <div><div class="step-t">กด "เริ่มถอดเสียง"</div>
+        <div class="step-d">รอจนถึง 100% · ระหว่างนี้ห้ามปิดหน้านี้</div></div></li>
+    </ol>
+    <div class="after">
+      <h4>ข้อแนะนำเพิ่มเติม <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg></h4>
+      <ul>
+        <li><b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M10 8l6 4-6 4z"/></svg>คลิกที่ข้อความ</b><span>สามารถฟังเสียงในขณะที่ข้อความขึ้น</span></li>
+        <li><b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>ช่องค้นหา</b><span>หาบรรทัดที่มีคำนั้น</span></li>
+        <li><b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 12v6M9 15l3 3 3-3"/></svg>ส่งออก Word</b><span>ได้ไฟล์ที่มีเวลากำกับทุกบรรทัด</span></li>
+      </ul>
+    </div>
+    <div class="credit">
+      ทำงานในเบราว์เซอร์ 100% · เสียงไม่ถูกส่งออกนอกเครื่อง<br>
+      โมเดล <a class="nowrap" href="https://huggingface.co/paxalabs/paxa-poopeyasr-50m" target="_blank">Paxa PoopeyASR by Paxa Labs</a> <span class="nowrap">(CC BY-SA 4.0)</span><br>
+      พบปัญหาหรืออยากติชม <a href="https://forms.gle/saYktU8uGsMduXnaA" target="_blank" rel="noopener">แจ้งที่นี่</a>
+    </div>
+    <div style="text-align:right;margin-top:18px">
+      <button class="btn" id="helpClose" autofocus>เข้าใจแล้ว</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- ===================== ส่วนที่ 3: การทำงาน ===================== -->
+<script type="module">
+// ใช้แพ็กเกจโมเดลที่เก็บไว้ในโฟลเดอร์ poopeyasr ข้าง ๆ ไฟล์นี้
+// (ต้องอยู่เว็บเดียวกัน เพราะเบราว์เซอร์ไม่ยอมให้ Worker โหลดจากเว็บอื่น)
+// ส่วนตัวโมเดล 57 MB ยังโหลดจากเซิร์ฟเวอร์ของ Paxa ครั้งแรก แล้วเบราว์เซอร์จำไว้
+import { load } from "./poopeyasr/index.js";
+
+const SR = 16000;       // โมเดลใช้เสียง 16,000 ตัวอย่างต่อวินาที
+const MAX_CHUNK = 30;   // หั่นเสียงท่อนละไม่เกิน 30 วินาที
+const $ = id => document.getElementById(id);   // ทางลัด: หา element จาก id
+
+let model = null;   // ตัวโมเดล
+let LINES = [];     // ผลถอดเสียง แบ่งเป็นบรรทัด
+let ACTIVE = -1;    // บรรทัดที่กำลังไฮไลต์อยู่
+
+// ---------- ขั้นที่ 1: โหลดโมเดลตอนเปิดหน้าเว็บ ----------
+async function loadModel() {
+  try {
+    model = await load({
+      onProgress: (loaded, total) => {
+        const pct = total ? Math.round(loaded / total * 100) : 0;
+        $("modelBar").style.width = pct + "%";
+        $("modelStatus").textContent = "กำลังโหลดโมเดล " + pct + "%";
+      }
+    });
+    $("modelBar").style.width = "100%";
+    $("modelStatus").textContent = "โหลดโมเดลสำเร็จ ✓";
+    console.log("โมเดลรันบน", model.device);   // ยังดูได้ใน F12 → Console
+    const box = document.querySelector(".model");
+    setTimeout(() => box.classList.add("fade"), 2000);    // โชว์ 2 วินาที แล้วค่อย ๆ จางหาย
+    setTimeout(() => { box.hidden = true; }, 2600);       // จางเสร็จแล้วซ่อนไปเลย
+    $("status").textContent = "เลือกไฟล์แล้วกดเริ่มถอดเสียง";
+    $("goBtn").disabled = false;
+  } catch (e) {
+    $("modelStatus").textContent = "โหลดโมเดลไม่สำเร็จ";
+    $("status").textContent = "โหลดโมเดลไม่สำเร็จ";
+    console.error(e);
+  }
+}
+
+// ข้อผิดพลาดที่เขียนให้ผู้ใช้อ่านเข้าใจ (แสดงบนหน้าจอได้)
+// ส่วนข้อความ error ภาษาเทคนิคจะไม่แสดงให้ผู้ใช้เห็น แต่ยังดูได้ใน F12 → Console
+function friendly(msg) { const e = new Error(msg); e.friendly = true; return e; }
+
+// ---------- ขั้นที่ 2: แปลงไฟล์เสียงเป็นตัวเลข 16kHz mono (ทีละก้อน) ----------
+// ไฟล์ยาว ๆ (เช่น 2 ชั่วโมง) ถ้าแปลงทีเดียวทั้งไฟล์ เบราว์เซอร์จะไม่ไหว
+// เลยหั่นไฟล์ mp3 เป็นก้อนละ 4 MB (ราว 4 นาที) แล้วแปลงทีละก้อน
+// (mp3 หั่นตรงไหนก็แปลงได้ แต่ m4a / mp4 / wav หั่นไม่ได้ ต้องแปลงทั้งไฟล์)
+const PIECE = 4 * 1024 * 1024;
+const BIG = 40 * 1024 * 1024;   // ไฟล์เกิน 40 MB ถือว่าใหญ่
+
+async function* decodePieces(file) {
+  const isMp3 = /\.mp3$/i.test(file.name) || file.type === "audio/mpeg";
+  if (file.size <= BIG || !isMp3) {
+    try {
+      yield { wav: await decodeBuf(await file.arrayBuffer()), done: 1 };
+    } catch (e) {
+      console.error(e);   // รายละเอียดจริงดูได้ใน F12 → Console
+      throw friendly(file.size > BIG
+        ? "ไฟล์ใหญ่เกินไป"
+        : "เปิดไฟล์ไม่ได้");
+    }
+    return;
+  }
+  for (let p = 0; p < file.size; p += PIECE) {
+    const buf = await file.slice(p, Math.min(p + PIECE, file.size)).arrayBuffer();
+    let wav;
+    try { wav = await decodeBuf(buf); }
+    catch (e) { console.warn("ข้ามก้อนที่แปลงไม่ได้ที่ไบต์", p, e); continue; }
+    yield { wav, done: Math.min(1, (p + PIECE) / file.size) };
+  }
+}
+
+async function decodeBuf(buf) {
+  // ถอดรหัสให้เป็น 16kHz ตั้งแต่แรก ประหยัด RAM กว่าถอดที่ 44.1/48kHz หลายเท่า
+  const decoded = await new OfflineAudioContext(1, 1, SR).decodeAudioData(buf);
+  if (decoded.numberOfChannels === 1) return decoded.getChannelData(0);
+  // ถ้าเป็นสเตอริโอ เอาซ้าย+ขวามาเฉลี่ยเป็นช่องเดียว
+  const n = decoded.numberOfChannels, len = decoded.length;
+  const mono = new Float32Array(len);
+  for (let c = 0; c < n; c++) {
+    const ch = decoded.getChannelData(c);
+    for (let i = 0; i < len; i++) mono[i] += ch[i] / n;
+  }
+  return mono;   // ได้ Float32Array
+}
+
+// ---------- ขั้นที่ 3: หาจุดตัดที่เสียงเบาที่สุด (ช่วงวินาทีที่ 20-30) ----------
+function findCut(wav, start) {
+  const end = start + MAX_CHUNK * SR;
+  if (end >= wav.length) return wav.length;
+  const lo = start + 20 * SR, hop = SR / 10;   // ดูทีละ 0.1 วินาที
+  let best = lo, bestRms = Infinity;
+  for (let p = lo; p + hop <= end; p += hop) {
+    let sum = 0;
+    for (let i = p; i < p + hop; i++) sum += wav[i] * wav[i];
+    if (sum < bestRms) { bestRms = sum; best = p + hop / 2; }
+  }
+  return best;
+}
+
+// ---------- ขั้นที่ 4: ต่อคำ แล้วรวมเป็นบรรทัด ----------
+function joinWords(ws) {
+  let out = "";
+  for (const w of ws) {
+    // คำอังกฤษติดกันให้เว้นวรรค คำไทยต่อติดกัน
+    if (out && /[a-z0-9]$/i.test(out) && /^[a-z0-9]/i.test(w.text)) out += " ";
+    out += w.text;
+  }
+  return out;
+}
+
+function fmtTime(sec, srt = false) {
+  sec = Math.max(0, sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  const p = n => String(n).padStart(2, "0");
+  if (srt) return `${p(h)}:${p(m)}:${p(Math.floor(s))},${String(Math.floor(s % 1 * 1000)).padStart(3, "0")}`;
+  return h ? `${h}:${p(m)}:${p(Math.floor(s))}` : `${m}:${p(Math.floor(s))}`;
+}
+
+function groupLines(words) {
+  // วิธีตัดบรรทัด:
+  // 1) เงียบเกิน 0.7 วินาที = ขึ้นบรรทัดใหม่ทันที (คนหยุดพูด / เปลี่ยนคนพูด)
+  // 2) บรรทัดเริ่มยาว (เกิน 70 ตัวอักษร) = หาจุดที่ "เว้นจังหวะนานที่สุด" ในบรรทัด แล้วตัดตรงนั้น
+  //    จะได้ไม่ตัดกลางคำ เพราะระหว่างพยางค์ในคำเดียวกันแทบไม่มีช่วงเงียบ
+  // 3) ยาวเกิน 110 ตัวอักษร = บังคับตัดที่จุดเว้นจังหวะนานที่สุด แม้จะสั้นมากก็ตาม
+  const PAUSE = 0.7, SOFT = 70, HARD = 110, MIN = 30;
+  const lines = [];
+  let cur = [];
+  const chars = ws => ws.reduce((n, w) => n + w.text.length, 0);
+
+  function splitLong() {
+    while (chars(cur) > SOFT) {
+      let best = -1, bestGap = -1, left = 0;
+      for (let i = 1; i < cur.length; i++) {
+        left += cur[i - 1].text.length;
+        if (left < MIN) continue;                  // ไม่ให้บรรทัดสั้นเกินไป
+        const gap = cur[i].start - cur[i - 1].end;
+        if (gap > bestGap) { bestGap = gap; best = i; }
+      }
+      if (best < 0) return;
+      if (bestGap < 0.15 && chars(cur) <= HARD) return;   // ยังไม่มีจุดเว้นที่ดี รอคำถัดไปก่อน
+      lines.push(cur.slice(0, best));
+      cur = cur.slice(best);
+    }
+  }
+
+  for (const w of words) {
+    if (cur.length && w.start - cur[cur.length - 1].end > PAUSE) { lines.push(cur); cur = []; }
+    cur.push(w);
+    splitLong();
+  }
+  if (cur.length) lines.push(cur);
+  return lines.map(l => ({
+    start: l[0].start, end: l[l.length - 1].end,
+    text: joinWords(l), label: fmtTime(l[0].start)
+  }));
+}
+// ---------- ล้างหน้าจอก่อนถอดไฟล์ใหม่ ----------
+function clearOld() {
+  LINES = []; ACTIVE = -1;
+  $("box").innerHTML = '<div class="small" style="padding:10px">กำลังถอดเสียง...</div>';
+  $("now").textContent = "กำลังพูดถึง: —";
+  $("q").value = "";
+  $("curTime").textContent = "0:00";
+  WAVE_READY = false;                 // คลื่นเสียงกลับเป็นเส้นจุดเตี้ย ๆ
+  PEAKS = Array(BARS).fill(0.2);
+  drawWave();
+}
+// ---------- ขั้นที่ 5: กดปุ่ม "เริ่มถอดเสียง" ----------
+let CANCELLED = false;   // ผู้ใช้กดยกเลิกหรือยัง
+function checkCancel() { if (CANCELLED) throw friendly("ยกเลิกแล้ว"); }
+async function go() {
+  const f = $("file").files[0];
+  if (!f) { alert("กรุณาเลือกไฟล์ก่อน"); return; }
+  const boost = $("boost").value.split(",").map(s => s.trim()).filter(Boolean);
+  $("player").src = URL.createObjectURL(f);
+  clearOld();   // ล้างผลของไฟล์เก่าออกจากหน้าจอ
+  CANCELLED = false;
+  $("goBtn").hidden = true;          // ระหว่างถอด: ซ่อนปุ่มเริ่ม แสดงปุ่มยกเลิกแทน
+  $("cancelBtn").hidden = false;
+  $("cancelBtn").disabled = false;
+  $("barFill").style.width = "0%";
+  $("status").textContent = "กำลังอ่านไฟล์เสียง...";
+  const t0 = performance.now();
+  try {
+    const words = [];
+    let buf = new Float32Array(0);   // เสียงที่ยังรอถอด
+    let used = 0;                    // ถอดไปแล้วกี่ตัวอย่าง (ไว้คำนวณเวลาในไฟล์เต็ม)
+
+    // ถอดท่อนแรกของ buf (ไม่เกิน 30 วินาที ตัดตรงช่วงเงียบ)
+    async function transcribeHead(end) {
+      checkCancel();                   // เช็คก่อนถอดทุกท่อน
+      const chunk = buf.slice(0, end);
+      if (chunk.length > SR * 0.3) {   // ข้ามท่อนที่สั้นกว่า 0.3 วินาที
+        const r = await model.transcribe(chunk, boost.length ? { boost } : {});
+        const off = used / SR;          // เลื่อนเวลาให้ตรงกับตำแหน่งในไฟล์เต็ม
+        for (const w of r.words) words.push({ text: w.text, start: w.start + off, end: w.end + off });
+      }
+      used += end;
+      buf = buf.slice(end);
+    }
+
+    PEAKS = [];
+    for await (const piece of decodePieces(f)) {
+      checkCancel();
+      // เก็บความดังเสียงทุก ๆ 1 วินาที ไว้วาดคลื่นเสียง
+      for (let i = 0; i < piece.wav.length; i += SR) {
+        let sum = 0, end = Math.min(i + SR, piece.wav.length);
+        for (let k = i; k < end; k += 16) sum += piece.wav[k] * piece.wav[k];
+        PEAKS.push(Math.sqrt(sum / ((end - i) / 16)));
+      }
+      // ต่อก้อนใหม่เข้ากับเสียงที่เหลือจากรอบก่อน
+      const joined = new Float32Array(buf.length + piece.wav.length);
+      joined.set(buf);
+      joined.set(piece.wav, buf.length);
+      buf = joined;
+      // ถอดไปเรื่อย ๆ ตราบใดที่ยังมีเสียงเกิน 30 วินาที
+      while (buf.length > MAX_CHUNK * SR) await transcribeHead(findCut(buf, 0));
+      const pct = Math.round(piece.done * 100);
+      $("barFill").style.width = pct + "%";
+      $("status").textContent = "กำลังถอดเสียง... " + pct + "%" + etaText(t0, piece.done);
+    }
+    while (buf.length > 0) await transcribeHead(findCut(buf, 0));   // ส่วนท้ายที่เหลือ
+    LINES = groupLines(words);
+    WAVE_READY = true;
+    drawWave();
+    render();
+    const sec = ((performance.now() - t0) / 1000).toFixed(1);
+    $("status").textContent = "เสร็จแล้ว 100% · ใช้เวลา " + thaiDuration(sec);
+  } catch (e) {
+    // ข้อความที่เราเขียนเอง (friendly) แสดงได้ ส่วน error อื่นให้ข้อความกลาง ๆ
+      $("status").textContent = e.friendly ? e.message : "ถอดเสียงไม่สำเร็จ";
+    if (CANCELLED) $("barFill").style.width = "0%";
+    else console.error(e);
+      $("box").innerHTML = '<div class="small" style="padding:10px">ยังไม่มีข้อความ</div>';
+  }
+  $("cancelBtn").hidden = true;      // จบแล้ว: กลับมาแสดงปุ่มเริ่ม
+  $("goBtn").hidden = false;
+}
+
+$("cancelBtn").onclick = () => {
+  CANCELLED = true;
+  $("cancelBtn").disabled = true;
+  $("status").textContent = "กำลังยกเลิก...";   // รอท่อนที่กำลังถอดอยู่ให้จบก่อน
+};
+
+// แปลงวินาทีเป็นข้อความอ่านง่าย เช่น 146.8 → "2 นาที 27 วินาที"
+function thaiDuration(sec) {
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  if (h) return h + " ชั่วโมง " + m + " นาที";
+  if (m) return m + " นาที" + (s ? " " + s + " วินาที" : "");
+  return s + " วินาที";
+}
+// ประมาณเวลาที่เหลือ จากความเร็วที่ทำมาแล้ว เช่น ใช้ไป 2 นาทีได้ 25% → เหลืออีกราว 6 นาที
+function etaText(t0, done) {
+  const used = (performance.now() - t0) / 1000;
+  if (done < 0.05 || done >= 1 || used < 3) return "";   // ช่วงแรกยังเดาไม่แม่น ไม่ต้องบอก
+  const left = used / done * (1 - done);
+  if (left < 60) return " · เหลืออีกไม่ถึง 1 นาที";
+  return " · เหลืออีกประมาณ " + Math.ceil(left / 60) + " นาที";
+}
+// ---------- ขั้นที่ 6: แสดงข้อความในกรอบ ----------
+function render() {
+  const box = $("box");
+  box.innerHTML = "";
+  ACTIVE = -1;
+  LINES.forEach((l, i) => {
+    const div = document.createElement("div");
+    div.className = "line";
+    div.id = "L" + i;
+    div.innerHTML = '<div class="t"></div><div></div>';
+    div.children[0].textContent = l.label;
+    div.children[1].textContent = l.text;   // textContent กันโค้ดแปลก ๆ แทรกเข้ามา
+    div.onclick = () => { $("player").currentTime = l.start; $("player").play(); };
+    box.appendChild(div);
+  });
+}
+
+// ---------- ตัวเล่นเสียงแบบมีคลื่นเสียง ----------
+let PEAKS = [];          // ความดังเสียงทีละวินาที
+let WAVE_READY = false;  // มีข้อมูลคลื่นเสียงจริงแล้วหรือยัง
+const BARS = 120;        // จำนวนแท่งคลื่นเสียง
+const PLAY = '<path d="M7 4l13 8-13 8z"></path>';
+const PAUSE = '<path d="M6 4h4v16H6zM14 4h4v16h-4z"></path>';
+
+function drawWave() {
+  const wave = $("wave");
+  wave.innerHTML = "";
+  // จำนวนแท่งตามความกว้างกรอบ (แท่งละ 3px + ช่องว่าง 2px) แล้วยุบข้อมูลให้พอดี
+  const n = Math.max(30, Math.floor(wave.clientWidth / 5));
+  const per = PEAKS.length / n, vals = [];
+  for (let b = 0; b < n; b++) {
+    const from = Math.floor(b * per);
+    const seg = PEAKS.slice(from, Math.max(from + 1, Math.floor((b + 1) * per)));
+    vals.push(seg.length ? Math.max(...seg) : 0);
+  }
+  const top = WAVE_READY ? Math.max(...vals, 1e-6) : 4;   // ยังไม่มีข้อมูลจริง: วาดแท่งเตี้ย ๆ
+  vals.forEach(v => {
+    const bar = document.createElement("div");
+    // ยกกำลัง 2 ให้ช่วงเสียงเบาเตี้ยลงชัด ๆ ช่วงเสียงดังยังสูงเหมือนเดิม
+    bar.style.height = Math.max(3, Math.round(Math.pow(v / top, 2) * 40)) + "px";
+    wave.appendChild(bar);
+  });
+  paintWave();
+}
+
+function paintWave() {   // ระบายสีแท่งที่เล่นผ่านไปแล้ว
+  const p = $("player"), bars = $("wave").children;
+  const done = p.duration ? p.currentTime / p.duration * bars.length : 0;
+  for (let i = 0; i < bars.length; i++) bars[i].classList.toggle("past", i < done);
+}
+
+// ก่อนถอดเสียงยังไม่มีข้อมูลคลื่น วาดแท่งเตี้ย ๆ ไว้ก่อน
+PEAKS = Array(BARS).fill(0.2);
+drawWave();
+window.addEventListener("resize", drawWave);   // ย่อ/ขยายหน้าต่าง: วาดคลื่นเสียงใหม่ให้พอดี
+$("player").addEventListener("loadedmetadata", () => {
+  $("durTime").textContent = fmtTime($("player").duration);
+  $("playBtn").disabled = false;
+});
+$("playBtn").onclick = () => { const p = $("player"); p.paused ? p.play() : p.pause(); };
+$("player").addEventListener("play", () => { $("playIcon").innerHTML = PAUSE; $("playBtn").setAttribute("aria-label", "หยุด"); });
+$("player").addEventListener("pause", () => { $("playIcon").innerHTML = PLAY; $("playBtn").setAttribute("aria-label", "เล่น"); });
+$("player").addEventListener("timeupdate", () => {
+  $("curTime").textContent = fmtTime($("player").currentTime);
+  paintWave();
+});
+$("wave").onclick = e => {   // คลิกที่คลื่นเสียงเพื่อเลื่อนไปตำแหน่งนั้น
+  const p = $("player"), r = $("wave").getBoundingClientRect();
+  if (p.duration) p.currentTime = (e.clientX - r.left) / r.width * p.duration;
+};
+
+// ---------- ขั้นที่ 7: ไฮไลต์ตามเสียง + เลื่อนกรอบ + ป้าย "กำลังพูดถึง" ----------
+$("player").addEventListener("timeupdate", () => {
+  const t = $("player").currentTime;
+  let idx = -1;
+  for (let i = 0; i < LINES.length; i++) { if (LINES[i].start <= t) idx = i; else break; }
+  if (idx === ACTIVE) return;                      // ยังอยู่บรรทัดเดิม ไม่ต้องทำอะไร
+  if (ACTIVE >= 0) $("L" + ACTIVE).classList.remove("active");
+  ACTIVE = idx;
+  if (idx < 0) { $("now").textContent = "กำลังพูดถึง: —"; return; }
+  const el = $("L" + idx), box = $("box");
+  el.classList.add("active");
+  if (box.scrollHeight > box.clientHeight + 1)   // กรอบเลื่อนได้ (คอม/แท็บเล็ต)
+    box.scrollTo({ top: el.offsetTop - box.clientHeight / 3, behavior: "smooth" });
+  else                                           // มือถือ: เลื่อนทั้งหน้า
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+  $("now").textContent = "กำลังพูดถึง [" + LINES[idx].label + "]: " + LINES[idx].text;
+});
+
+// ---------- ขั้นที่ 8: ค้นหา + ส่งออกไฟล์ ----------
+$("q").addEventListener("input", () => {
+  const q = $("q").value.trim();
+  LINES.forEach((l, i) => { $("L" + i).style.display = (!q || l.text.includes(q)) ? "" : "none"; });
+});
+
+function save(text, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  a.download = name;
+  a.click();
+}
+// ---------- ส่งออก Word (.docx) ----------
+// โหลดไลบรารี docx จากโฟลเดอร์ lib ไว้ล่วงหน้าตั้งแต่เปิดหน้าเว็บ (ไม่ต้องใช้เน็ต)
+const docxReady = import("./lib/docx.mjs");
+docxReady.catch(e => console.error("โหลดไลบรารี docx ไม่ได้", e));
+// ฟอนต์ TH Sarabun New 16 pt ตามแบบหนังสือราชการ · ทุกบรรทัดมีเวลากำกับไว้ให้ฟังตรวจ
+$("docBtn").onclick = async () => {
+  if (!LINES.length) { alert("ยังไม่มีข้อความให้ส่งออก"); return; }
+  $("docBtn").disabled = true;
+  try {
+    const { Document, Packer, Paragraph, TextRun } = await docxReady;
+    const FONT = "TH Sarabun New", SIZE = 32;   // ขนาดใน docx นับเป็นครึ่งพอยต์: 32 = 16 pt
+    const run = (text, opt = {}) => new TextRun({ text, font: FONT, size: SIZE, ...opt });
+    const fileName = $("file").files[0]?.name || "";
+    const today = new Date().toLocaleDateString("th-TH", { dateStyle: "long" });
+    const children = [
+      new Paragraph({ children: [run("บันทึกถอดเสียงการประชุม (ฉบับร่าง)", { bold: true, size: 40 })] }),
+      new Paragraph({ children: [run("ไฟล์เสียง: " + fileName)] }),
+      new Paragraph({ children: [run("วันที่ถอด: " + today)] }),
+      new Paragraph({ children: [run("หมายเหตุ: ถอดโดย AI (Paxa PoopeyASR) ยังไม่ได้ตรวจทาน ตัวเลขในวงเล็บคือเวลาในไฟล์เสียง ใช้เลื่อนไปฟังตรวจได้", { italics: true, color: "7A5566" })] }),
+      new Paragraph({ children: [] }),
+      ...LINES.map(l => new Paragraph({
+        spacing: { after: 120 },
+        children: [run("[" + l.label + "]  ", { bold: true, color: "C2185B" }), run(l.text)]
+      }))
+    ];
+    const doc = new Document({ sections: [{ children }] });
+    const blob = await Packer.toBlob(doc);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (fileName.replace(/\.[^.]+$/, "") || "meeting") + "-ถอดเสียง.docx";
+    a.click();
+  } catch (e) {
+    alert("ส่งออก Word ไม่สำเร็จ");
+    console.error(e);
+  }
+  $("docBtn").disabled = false;
+};
+
+$("txtBtn").onclick = () => {
+  if (!LINES.length) { alert("ยังไม่มีข้อความให้ส่งออก"); return; }
+  save(LINES.map(l => `[${l.label}] ${l.text}`).join("\n"), "meeting.txt");
+};
+$("srtBtn").onclick = () => {
+  if (!LINES.length) { alert("ยังไม่มีข้อความให้ส่งออก"); return; }
+  save(LINES.map((l, i) =>
+    `${i + 1}\n${fmtTime(l.start, true)} --> ${fmtTime(l.end, true)}\n${l.text}\n`).join("\n"), "meeting.srt");
+};
+
+$("goBtn").onclick = go;
+// ---------- วิธีใช้: กดปุ่มเปิด / เปิดให้เองครั้งแรกที่เข้าเว็บ ----------
+$("helpBtn").onclick = () => $("help").showModal();
+$("helpClose").onclick = () => $("help").close();
+try {
+  if (!localStorage.getItem("seenHelp")) {   // ยังไม่เคยเห็นวิธีใช้
+    $("help").showModal();
+    localStorage.setItem("seenHelp", "1");   // จำไว้ ครั้งหน้าจะไม่เด้งอีก
+  }
+} catch (e) { /* บางเบราว์เซอร์ปิดการจำค่าไว้ ก็ข้ามไป */ }
+
+// ---------- มือถือ: ปุ่ม "ส่งออก ▾" เปิด/ปิดเมนู ----------
+$("expToggle").onclick = () => {
+  const open = $("expWrap").classList.toggle("open");
+  $("expToggle").setAttribute("aria-expanded", open);
+};
+document.querySelectorAll(".exp-btns .btn").forEach(b =>
+  b.addEventListener("click", () => $("expWrap").classList.remove("open")));
+
+// ---------- ลากไฟล์เสียงมาวางที่ไหนก็ได้ในหน้าเว็บ ----------
+let dragDepth = 0;   // นับการลากเข้า-ออก (ลากผ่านกล่องย่อยจะนับซ้อนกัน)
+document.addEventListener("dragenter", e => {
+  if (!e.dataTransfer.types.includes("Files")) return;
+  e.preventDefault(); dragDepth++; document.body.classList.add("dragging");
+});
+document.addEventListener("dragleave", () => {
+  if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); }
+});
+document.addEventListener("dragover", e => e.preventDefault());   // ต้องมี ไม่งั้นวางไม่ได้
+document.addEventListener("drop", e => {
+  e.preventDefault();   // กันเบราว์เซอร์เปิดไฟล์เสียงในแท็บแทน
+  dragDepth = 0; document.body.classList.remove("dragging");
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  if (!/^(audio|video)\//.test(f.type) && !/\.(mp3|m4a|wav|mp4|aac|ogg|flac|webm)$/i.test(f.name)) {
+    alert("กรุณาเลือกไฟล์เสียงหรือวิดีโอ"); return;
+  }
+  const dt = new DataTransfer(); dt.items.add(f);
+  $("file").files = dt.files;   // ใส่ไฟล์ลงช่อง Choose File ให้อัตโนมัติ
+});
+loadModel();   // เริ่มโหลดโมเดลทันทีที่เปิดหน้า
+</script>
+</body>
+</html>
