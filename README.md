@@ -86,6 +86,7 @@ python -m http.server 8000
 
 - **โมเดลถอดเสียง:** [Paxa PoopeyASR by Paxa Labs](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) · โมเดลใช้สัญญาอนุญาต CC BY-SA 4.0 · โค้ดในโฟลเดอร์ `poopeyasr/` ใช้ Apache 2.0 (ดู `poopeyasr/LICENSE` และ `poopeyasr/NOTICE`)
 - **ตัวสร้างไฟล์ Word:** [docx](https://github.com/dolanmiu/docx) · MIT (ดู `lib/docx-LICENSE.txt`)
+- **ฟอนต์:** [IBM Plex Sans Thai](https://github.com/IBM/plex) · SIL Open Font License 1.1 (ดู `fonts/OFL-LICENSE.txt`)
 
 ## 📄 License
 
